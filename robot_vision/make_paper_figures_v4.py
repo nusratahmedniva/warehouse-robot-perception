@@ -110,21 +110,50 @@ def fig_b(plt, rows: list[dict], out: Path) -> list[str]:
     return save(fig, out, "fig_b_on_vs_off")
 
 
+# Display labels for the paper (AUDIT.md 16.41 f): no code name appears in any figure; an unmapped name is an error, never printed.
+DISPLAY = {
+    "sunbox_f1": "Stylised human F1", "sunbox_f2": "Stylised human F2", "sunbox_f_dress_red": "Stylised human F3", "sunbox_f_shirt_plaid": "Stylised human F4",
+    "sunbox_f_shirt_white": "Stylised human F5", "sunbox_m1": "Stylised human M1", "sunbox_m2": "Stylised human M2", "sunbox_m_shirt_plaid": "Stylised human M3",
+    "sunbox_m_shirt_white": "Stylised human M4", "sunbox_m_tshirt_black": "Stylised human M5",
+    "anime_f_01": "Anime 1", "anime_01": "Anime 1", "anime_f_02_outfit_short": "Anime 2", "anime_02": "Anime 2", "anime_f_03_bangs_parted": "Anime 3",
+    "mixamo_worker": "Realistic human", "mixamo": "Realistic human", "cartoon_boxo_01": "Cartoon", "boxo": "Cartoon",
+}
+KIND_DISPLAY = {"stylised_human": "stylised human", "realistic_human": "realistic human", "cartoon_non_human": "cartoon", "anime": "anime"}
+
+
+def display(name: str) -> str:
+    """The paper label of a look or character; raises on an unmapped name (a code name is never printed)."""
+    if name not in DISPLAY:
+        raise ValueError(f"no display label for {name!r}: add it to DISPLAY (AUDIT.md 16.41 f)")
+    return DISPLAY[name]
+
+
+def kind_display(kind: str) -> str:
+    if kind not in KIND_DISPLAY:
+        raise ValueError(f"no display label for the kind group {kind!r}: add it to KIND_DISPLAY (AUDIT.md 16.41 f)")
+    return KIND_DISPLAY[kind]
+
+
 def fig_c(plt, rows: list[dict], out: Path) -> list[str]:
     import numpy as np
     pooled = [r for r in rows if r["scope"].startswith("ALL")]
-    pooled = [r for r in pooled if num(r["row_total"]) and num(r["row_total"]) > 0]
-    cols = [c for c in rows[0] if c not in ("scope", "command_shown", "row_total", "share_read_as_shown")]
-    m = np.array([[float(r[c]) / float(r["row_total"]) for c in cols] for r in pooled])
+    pooled = [r for r in pooled if r["command_shown"] in ("POINT", "PROCEED") and num(r["row_total"]) and num(r["row_total"]) > 0]   # only the commands that were asked (AUDIT 16.41 f)
+    # columns: the commands read, with NONE and "(none)" merged into one "No command" column (counts summed, nothing else changes)
+    read_cols = [c for c in rows[0] if c not in ("scope", "command_shown", "row_total", "share_read_as_shown", "NONE", "(none)")]
+    cols = read_cols + ["No command"]
+    val = lambda r, c: float(r.get("NONE") or 0) + float(r.get("(none)") or 0) if c == "No command" else float(r[c] or 0)
+    for r in pooled:
+        assert abs(sum(val(r, c) for c in cols) - float(r["row_total"])) < 1e-9, f"{r['command_shown']}: the merged columns do not add up to row_total"
+    m = np.array([[val(r, c) / float(r["row_total"]) for c in cols] for r in pooled])
     fig, ax = plt.subplots(figsize=(5.4, 0.55 * len(pooled) + 1.6))
     im = ax.imshow(m, cmap="Blues", vmin=0, vmax=1, aspect="auto")
     for i, r in enumerate(pooled):
         for j, c in enumerate(cols):
-            v = float(r[c])
+            v = val(r, c)
             if v:
                 ax.text(j, i, f"{int(v)}", ha="center", va="center", fontsize=8, color="white" if m[i, j] > 0.55 else "black")
     ax.set_xticks(range(len(cols)))
-    ax.set_xticklabels(cols)
+    ax.set_xticklabels([c.replace(" ", "\n") for c in cols])
     ax.set_yticks(range(len(pooled)))
     ax.set_yticklabels([f"{r['command_shown']} (n={int(float(r['row_total']))})" for r in pooled])
     ax.set_xlabel("Command read")
@@ -135,7 +164,7 @@ def fig_c(plt, rows: list[dict], out: Path) -> list[str]:
 
 
 def fig_d(plt, rows: list[dict], out: Path) -> list[str]:
-    looks = sorted({r["look"] for r in rows}, key=lambda l: (next(r["kind_group"] for r in rows if r["look"] == l), l))
+    looks = sorted({r["look"] for r in rows}, key=lambda l: (next(r["kind_group"] for r in rows if r["look"] == l), display(l)))
     kinds = [next(r["kind_group"] for r in rows if r["look"] == l) for l in looks]
     cmds = ["POINT", "WAIT", "STOP", "PROCEED", "NONE"]
     mk = dict(zip(cmds, ["o", "s", "^", "D", "v"]))
@@ -165,7 +194,7 @@ def fig_d(plt, rows: list[dict], out: Path) -> list[str]:
         ax.set_xlabel(f"{name}\n(share of takes, {dist} m)", fontsize=9)
         ax.grid(axis="x", color="0.9", linewidth=0.5)
     axes[0].set_yticks([ypos[l] for l in looks])
-    axes[0].set_yticklabels([f"{l} [{k}]" for l, k in zip(looks, kinds)], fontsize=8)
+    axes[0].set_yticklabels([f"{display(l)} [{kind_display(k)}]" for l, k in zip(looks, kinds)], fontsize=8)
     axes[0].set_ylim(-0.6, len(looks) - 0.4)
     handles = [plt.Line2D([], [], marker=mk[c], linestyle="", color=list(OKABE.values())[i], label=c) for i, c in enumerate(cmds)]
     fig.legend(handles=handles, loc="lower center", ncol=5, frameon=False)
@@ -173,12 +202,9 @@ def fig_d(plt, rows: list[dict], out: Path) -> list[str]:
     return save(fig, out, "fig_d_avatar_detection_per_look")
 
 
-SHORT = {"anime_f_01": "anime\n01", "anime_f_02_outfit_short": "anime\n02", "cartoon_boxo_01": "cartoon\nboxo", "mixamo_worker": "mixamo\nworker"}
-
-
 def fig_e(plt, rows: list[dict], out: Path) -> list[str]:
     scenes = ["A1", "A3", "B3"]
-    chars = sorted({r["character"] for r in rows})
+    chars = sorted({r["character"] for r in rows}, key=display)
     cols = [OKABE["blue"], OKABE["orange"], OKABE["green"], OKABE["purple"]]
     fig, ax = plt.subplots(figsize=(6.4, 3.2))
     w = 0.8 / max(1, len(chars))
@@ -190,11 +216,11 @@ def fig_e(plt, rows: list[dict], out: Path) -> list[str]:
             r = r[0]
             rate, lo, hi = num(r["rate"]), num(r["wilson_lo"]), num(r["wilson_hi"])
             x = s_i + (c_i - (len(chars) - 1) / 2) * w
-            ax.bar(x, rate, width=w * 0.95, color=cols[c_i % 4], edgecolor="black", linewidth=0.5, label=ch if s_i == 0 else None)
+            ax.bar(x, rate, width=w * 0.95, color=cols[c_i % 4], edgecolor="black", linewidth=0.5, label=display(ch) if s_i == 0 else None)
             ax.errorbar(x, rate, yerr=[[rate - lo], [hi - rate]], fmt="none", ecolor="black", capsize=2.5, linewidth=1)
             ax.plot([x], [rate], marker="o", markersize=6, color=cols[c_i % 4], markeredgecolor="black", markeredgewidth=0.8, zorder=5, clip_on=False)   # visible even at 0/5
             ax.text(x, hi + 0.02, f"{r['successes']}/{r['n']}", ha="center", va="bottom", fontsize=7)
-            ax.text(x, -0.025, SHORT.get(ch, ch), ha="center", va="top", fontsize=6.5, transform=ax.get_xaxis_transform() if False else ax.transData)
+            ax.text(x, -0.025, display(ch).replace(" ", "\n"), ha="center", va="top", fontsize=6.5, transform=ax.get_xaxis_transform() if False else ax.transData)
     ax.set_xticks(range(len(scenes)))
     ax.set_xticklabels(scenes)
     ax.tick_params(axis="x", pad=26)
