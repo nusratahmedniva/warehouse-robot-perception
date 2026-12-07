@@ -202,6 +202,82 @@ def fig_d(plt, rows: list[dict], out: Path) -> list[str]:
     return save(fig, out, "fig_d_avatar_detection_per_look")
 
 
+# The heatmap's rows, top to bottom, as kind blocks (a horizontal line between blocks): AUDIT.md 16.42
+HEATMAP_BLOCKS = (("mixamo_worker",),
+                  ("sunbox_f1", "sunbox_f2", "sunbox_f_dress_red", "sunbox_f_shirt_plaid", "sunbox_f_shirt_white",
+                   "sunbox_m1", "sunbox_m2", "sunbox_m_shirt_plaid", "sunbox_m_shirt_white", "sunbox_m_tshirt_black"),
+                  ("anime_f_01", "anime_f_02_outfit_short", "anime_f_03_bangs_parted"),
+                  ("cartoon_boxo_01",))
+HEATMAP_PANELS = (("person", "Person detected", ("POINT", "WAIT", "STOP", "PROCEED", "NONE")),
+                  ("hand_linked", "Gesturing hand found and linked", ("POINT", "WAIT", "STOP", "PROCEED")))     # NONE has no gesturing hand: not evaluated
+
+
+def heatmap_values(rows: list[dict], distance) -> dict:
+    """{(measure, look, command): mean} of per_look.csv at one distance. Every cell the figure draws must exist exactly once, with a value; every look of
+    the table must be one the figure draws (nothing is silently left out)."""
+    at = [r for r in rows if float(r["distance_m"]) == float(distance)]
+    looks = [l for block in HEATMAP_BLOCKS for l in block]
+    unknown = sorted({r["look"] for r in at} - set(looks))
+    if unknown:
+        raise ValueError(f"looks not in the heatmap's row order: {unknown}")
+    out = {}
+    for meas, _, cmds in HEATMAP_PANELS:
+        for look in looks:
+            for cmd in cmds:
+                cell = [r for r in at if r["look"] == look and r["command"] == cmd]
+                v = num(cell[0].get(f"{meas}_mean")) if len(cell) == 1 else None
+                if v is None:
+                    raise ValueError(f"{look} {cmd} {distance} m: no single {meas}_mean in per_look.csv")
+                out[(meas, look, cmd)] = v
+    return out
+
+
+def fig_d_heatmap(rows: list[dict], out: Path, distance) -> list[str]:
+    """Figure d as a heatmap, one figure per distance (AUDIT.md 16.42). Saved at exactly 5.2 x 4.3 in (no tight cropping), so the 7 pt text stays 7 pt."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+    values = heatmap_values(rows, distance)
+    looks = [l for block in HEATMAP_BLOCKS for l in block]
+    fig = plt.figure(figsize=(5.2, 4.3))
+    left, bottom, height, cell, gap = 0.19, 0.015, 0.89, 0.0755, 0.022           # figure fractions; one column is `cell` wide in both panels
+    x = left
+    image = None
+    for k, (meas, title, cmds) in enumerate(HEATMAP_PANELS):
+        ax = fig.add_axes([x, bottom, cell * len(cmds), height])
+        x += cell * len(cmds) + gap
+        m = np.array([[values[(meas, look, cmd)] for cmd in cmds] for look in looks])
+        image = ax.imshow(m, cmap="Blues", vmin=0, vmax=1, aspect="auto")
+        for i in range(len(looks)):
+            for j in range(len(cmds)):
+                ax.text(j, i, f"{m[i, j]:.2f}", ha="center", va="center", fontsize=7, color="white" if m[i, j] > 0.55 else "black")
+        edge = 0
+        for block in HEATMAP_BLOCKS[:-1]:
+            edge += len(block)
+            ax.axhline(edge - 0.5, color="black", linewidth=1.2)
+        ax.set_xticks(range(len(cmds)))
+        ax.set_xticklabels(cmds, fontsize=7)
+        ax.xaxis.tick_top()
+        ax.tick_params(length=0, pad=2)
+        ax.set_yticks(range(len(looks)) if k == 0 else [])
+        if k == 0:
+            ax.set_yticklabels([display(l) for l in looks], fontsize=7)
+        ax.set_title(title, fontsize=8, pad=14)
+        ax.grid(False)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+    bar = fig.add_axes([x, 0.15, 0.018, 0.6])
+    colorbar = fig.colorbar(image, cax=bar)
+    colorbar.set_label(f"Share of takes ({float(distance):g} m)", fontsize=7)
+    colorbar.ax.tick_params(labelsize=7)
+    names = []
+    for ext in ("pdf", "png"):
+        path = out / f"fig_d_avatar_{float(distance):g}m.{ext}"
+        fig.savefig(path, dpi=300)
+        names.append(path.name)
+    plt.close(fig)
+    return names
+
+
 def fig_e(plt, rows: list[dict], out: Path) -> list[str]:
     scenes = ["A1", "A3", "B3"]
     chars = sorted({r["character"] for r in rows}, key=display)
@@ -252,7 +328,10 @@ def main(argv=None) -> int:
     if "c" in want:
         made["c"] = fig_c(plt, read(fin / "f_gesture_confusion.csv"), out)
     if a.avatar and "d" in want:
-        made["d"] = fig_d(plt, read(Path(a.avatar) / "per_look.csv"), out)
+        per_look = read(Path(a.avatar) / "per_look.csv")
+        made["d"] = fig_d(plt, per_look, out)
+        for distance in sorted({r["distance_m"] for r in per_look}, key=float):
+            made["d"] += fig_d_heatmap(per_look, out, distance)
     if a.s1 and "e" in want:
         made["e"] = fig_e(plt, read(Path(a.s1) / "s1_a_per_character_and_scene.csv"), out)
     (out / "sources.txt").write_text("".join(f"{k}: {v}\n" for k, v in made.items()) + f"finals: {fin}\navatar: {a.avatar}\ns1: {a.s1}\n", encoding="utf-8")
