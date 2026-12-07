@@ -32,5 +32,25 @@ class DisplayLabels(unittest.TestCase):
             mf.kind_display("robot")
 
 
+class Heatmap(unittest.TestCase):
+    """AUDIT.md 16.42: the heatmap's cells are the per_look.csv means; every look is a row; a missing or unknown cell raises."""
+    def rows(self):
+        return [{"look": l, "command": c, "distance_m": "2", "person_mean": "0.5", "hand_linked_mean": "" if c == "NONE" else "0.25"}
+                for l in LOOKS for c in ("POINT", "WAIT", "STOP", "PROCEED", "NONE")]
+
+    def test_rows_columns_and_values(self):
+        self.assertEqual(sorted(l for block in mf.HEATMAP_BLOCKS for l in block), sorted(LOOKS))
+        v = mf.heatmap_values(self.rows(), 2)
+        self.assertEqual(len(v), 15 * 5 + 15 * 4)
+        self.assertEqual((v[("person", "mixamo_worker", "NONE")], v[("hand_linked", "anime_f_01", "STOP")]), (0.5, 0.25))
+        self.assertNotIn(("hand_linked", "anime_f_01", "NONE"), v)
+
+    def test_a_missing_or_unknown_cell_raises(self):
+        with self.assertRaises(ValueError):
+            mf.heatmap_values(self.rows()[1:], 2)
+        with self.assertRaises(ValueError):
+            mf.heatmap_values(self.rows() + [{"look": "new_look", "command": "POINT", "distance_m": "2"}], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
